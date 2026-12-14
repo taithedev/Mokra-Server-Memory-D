@@ -225,18 +225,36 @@ async function playersPage(){
     return [div('table-identity',[avatar,div('',[el('strong',{text:p.display_name}),el('small',{text:p.id})])]),el('span',{class:'mono',text:number(p.coins)+' MB'}),isBanned(p)?badge('BANNED',true):badge('ACTIVE'),timestamp(p.last_seen_at),button('Manage',()=>openPlayer(p.id),'button small','edit')];
   });
   p.append(rows.length?table(['PLAYER','WALLET','STATUS','LAST SEEN','ACTIONS'],rows):empty('No players found','Try another name or player ID.'));
-  p.append(div('pagination',[el('span',{text:number(d.offset+1)+'–'+number(Math.min(d.offset+d.players.length,d.total))+' of '+number(d.total)}),button('Previous',()=>{playerOffset=Math.max(0,playerOffset-50);navigate('players')},'button small'),button('Next',()=>{playerOffset+=50;navigate('players')},'button small')]));
+  p.append(div('pagination',[el('span',{text:d.players.length?number(d.offset+1)+'–'+number(d.offset+d.players.length)+' of '+number(d.total):'0 results'}),button('Previous',()=>{playerOffset=Math.max(0,playerOffset-50);navigate('players')},'button small'),button('Next',()=>{playerOffset+=50;navigate('players')},'button small')]));
   const pager=p.querySelector('.pagination');const buttons=pager.querySelectorAll('button');buttons[0].disabled=d.offset===0;buttons[1].disabled=d.offset+d.players.length>=d.total;
   root.append(p);return root;
 }
 function modal(title,subtitle){
-  $('modalRoot').replaceChildren();
-  const back=div('modal-backdrop'),box=div('modal');
-  const close=()=>{$('modalRoot').replaceChildren();modalClose=null;document.removeEventListener('keydown',esc);};
-  const esc=e=>{if(e.key==='Escape')close();};
-  const head=div('modal-head',[div('',[el('h3',{text:title}),el('p',{text:subtitle})]),button('Close',close,'button small','close')]);
-  box.append(head);back.append(box);$('modalRoot').append(back);
-  back.addEventListener('click',e=>{if(e.target===back)close();});document.addEventListener('keydown',esc);modalClose=close;
+  if(modalClose)modalClose(false);
+  const root=$('modalRoot'),trigger=document.activeElement;
+  const back=div('modal-backdrop');
+  const box=el('div',{class:'modal',role:'dialog','aria-modal':'true','aria-labelledby':'activeDialogTitle','aria-describedby':'activeDialogDescription',tabindex:'-1'});
+  const close=(restore=true)=>{
+    if(!box.isConnected)return;
+    root.replaceChildren();
+    modalClose=null;
+    document.removeEventListener('keydown',onKey);
+    if(restore!==false&&trigger?.isConnected)trigger.focus();
+  };
+  const onKey=e=>{
+    if(e.key==='Escape'){e.preventDefault();close();return;}
+    if(e.key!=='Tab')return;
+    const controls=[...box.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href]')].filter(control=>control.getClientRects().length);
+    const first=controls[0],last=controls.at(-1),active=document.activeElement;
+    if(!first){e.preventDefault();return;}
+    if(!controls.includes(active)||(e.shiftKey?active===first:active===last)){e.preventDefault();(e.shiftKey?last:first).focus();}
+  };
+  const head=div('modal-head',[div('',[el('h3',{id:'activeDialogTitle',text:title}),el('p',{id:'activeDialogDescription',text:subtitle})]),button('Close',()=>close(),'button small','close')]);
+  box.append(head);back.append(box);root.append(back);
+  back.addEventListener('click',e=>{if(e.target===back)close();});
+  document.addEventListener('keydown',onKey);
+  modalClose=close;
+  box.focus();
   return {box,close};
 }
 async function openPlayer(id){
@@ -336,7 +354,13 @@ document.querySelectorAll('[data-icon]').forEach(n=>n.replaceChildren(icon(n.dat
 document.querySelectorAll('.nav-item').forEach(n=>n.addEventListener('click',()=>navigate(n.dataset.page)));
 $('sidebarOpen').addEventListener('click',()=>{$('sidebar').classList.add('open');$('mobileBackdrop').classList.remove('hidden');});
 $('sidebarClose').addEventListener('click',hideMobile);$('mobileBackdrop').addEventListener('click',hideMobile);
-$('togglePassword').addEventListener('click',()=>{const p=$('loginPassword');p.type=p.type==='password'?'text':'password';$('togglePassword').textContent=p.type==='password'?'Show':'Hide';});
+$('togglePassword').addEventListener('click',()=>{
+  const p=$('loginPassword'),toggle=$('togglePassword');
+  p.type=p.type==='password'?'text':'password';
+  const label=p.type==='password'?'Show':'Hide';
+  toggle.textContent=label;
+  toggle.setAttribute('aria-label',label+' password');
+});
 $('loginForm').addEventListener('submit',async e=>{
   e.preventDefault();$('loginError').textContent='';
   const b=$('loginButton');b.disabled=true;
@@ -350,8 +374,42 @@ $('loginForm').addEventListener('submit',async e=>{
   catch(err){$('loginError').textContent=err.message;}finally{b.disabled=false;}
 });
 $('logoutBtn').addEventListener('click',async()=>{try{await api('admin/logout','POST',{});}catch{}showLogin();});
-api('admin/me').then(x=>showDashboard(x.username)).catch(async()=>{
+async function checkSetup(){
+  const retry=$('setupRetry'),status=$('setupStatus');
+  if(retry.disabled)return;
+  retry.disabled=true;
+  status.textContent='Checking workspace setup…';
+  try {
+    const state=await api('admin/setup-status');
+    if($('loginPage').classList.contains('hidden'))return;
+    if(state.needsSetup===true){
+      if(!setupMode)showSetupMode();
+      status.textContent=setupToken?'Setup link detected. Create your owner account above.':'This workspace has no owner yet. Open the private setup link supplied with your deployment.';
+    } else if(state.needsSetup===false) {
+      if(setupMode){
+        setupMode=false;setupToken='';
+        const card=$('loginPage').querySelector('.signin-card');
+        card.querySelector('.eyebrow').textContent='RESTRICTED ACCESS';
+        card.querySelector('h2').textContent='Welcome back.';
+        card.querySelector('.sub').textContent='Sign in to your MonkaMemory workspace.';
+        $('loginPassword').setAttribute('autocomplete','current-password');
+        $('loginPassword').removeAttribute('minlength');
+        $('loginButton').firstChild.textContent='Sign in to console ';
+        $('loginButton').disabled=false;
+        $('loginError').textContent='';
+      }
+      status.textContent='The workspace is ready. Sign in with your owner credentials.';
+    } else {
+      throw new Error('Unexpected setup response');
+    }
+  } catch {
+    status.textContent='Could not check setup. Make sure the MonkaMemory server is running, then try again.';
+  } finally {
+    retry.disabled=false;
+  }
+}
+$('setupRetry').addEventListener('click',checkSetup);
+api('admin/me').then(x=>showDashboard(x.username)).catch(()=>{
   showLogin();
-  try { const state=await api('admin/setup-status'); if(state.needsSetup)showSetupMode(); }
-  catch(e) { $('loginError').textContent='Unable to reach the backend: '+e.message; }
+  void checkSetup();
 });
