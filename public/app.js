@@ -354,7 +354,13 @@ document.querySelectorAll('[data-icon]').forEach(n=>n.replaceChildren(icon(n.dat
 document.querySelectorAll('.nav-item').forEach(n=>n.addEventListener('click',()=>navigate(n.dataset.page)));
 $('sidebarOpen').addEventListener('click',()=>{$('sidebar').classList.add('open');$('mobileBackdrop').classList.remove('hidden');});
 $('sidebarClose').addEventListener('click',hideMobile);$('mobileBackdrop').addEventListener('click',hideMobile);
-$('togglePassword').addEventListener('click',()=>{const p=$('loginPassword');p.type=p.type==='password'?'text':'password';$('togglePassword').textContent=p.type==='password'?'Show':'Hide';});
+$('togglePassword').addEventListener('click',()=>{
+  const p=$('loginPassword'),toggle=$('togglePassword');
+  p.type=p.type==='password'?'text':'password';
+  const label=p.type==='password'?'Show':'Hide';
+  toggle.textContent=label;
+  toggle.setAttribute('aria-label',label+' password');
+});
 $('loginForm').addEventListener('submit',async e=>{
   e.preventDefault();$('loginError').textContent='';
   const b=$('loginButton');b.disabled=true;
@@ -368,8 +374,42 @@ $('loginForm').addEventListener('submit',async e=>{
   catch(err){$('loginError').textContent=err.message;}finally{b.disabled=false;}
 });
 $('logoutBtn').addEventListener('click',async()=>{try{await api('admin/logout','POST',{});}catch{}showLogin();});
-api('admin/me').then(x=>showDashboard(x.username)).catch(async()=>{
+async function checkSetup(){
+  const retry=$('setupRetry'),status=$('setupStatus');
+  if(retry.disabled)return;
+  retry.disabled=true;
+  status.textContent='Checking workspace setup…';
+  try {
+    const state=await api('admin/setup-status');
+    if($('loginPage').classList.contains('hidden'))return;
+    if(state.needsSetup===true){
+      if(!setupMode)showSetupMode();
+      status.textContent=setupToken?'Setup link detected. Create your owner account above.':'This workspace has no owner yet. Open the private setup link supplied with your deployment.';
+    } else if(state.needsSetup===false) {
+      if(setupMode){
+        setupMode=false;setupToken='';
+        const card=$('loginPage').querySelector('.signin-card');
+        card.querySelector('.eyebrow').textContent='RESTRICTED ACCESS';
+        card.querySelector('h2').textContent='Welcome back.';
+        card.querySelector('.sub').textContent='Sign in to your MonkaMemory workspace.';
+        $('loginPassword').setAttribute('autocomplete','current-password');
+        $('loginPassword').removeAttribute('minlength');
+        $('loginButton').firstChild.textContent='Sign in to console ';
+        $('loginButton').disabled=false;
+        $('loginError').textContent='';
+      }
+      status.textContent='The workspace is ready. Sign in with your owner credentials.';
+    } else {
+      throw new Error('Unexpected setup response');
+    }
+  } catch {
+    status.textContent='Could not check setup. Make sure the MonkaMemory server is running, then try again.';
+  } finally {
+    retry.disabled=false;
+  }
+}
+$('setupRetry').addEventListener('click',checkSetup);
+api('admin/me').then(x=>showDashboard(x.username)).catch(()=>{
   showLogin();
-  try { const state=await api('admin/setup-status'); if(state.needsSetup)showSetupMode(); }
-  catch(e) { $('loginError').textContent='Unable to reach the backend: '+e.message; }
+  void checkSetup();
 });
